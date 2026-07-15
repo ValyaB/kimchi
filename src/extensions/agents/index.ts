@@ -110,6 +110,7 @@ function agentTypeToRoleKey(subagentType: string): keyof typeof DEFAULT_MODEL_RO
 		Plan: "planner",
 		Researcher: "researcher",
 		Fixer: "builder", // Fixer uses the builder model pool
+		"General-Purpose": "builder", // GP defaults to builder model pool
 	}
 	return map[subagentType] ?? null
 }

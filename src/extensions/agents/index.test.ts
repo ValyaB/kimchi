@@ -91,6 +91,20 @@ vi.mock("../orchestration/model-roles.js", () => ({
 	getAllowedMultiModelRefs: vi
 		.fn()
 		.mockReturnValue(["kimchi-dev/kimi-k2.7", "kimchi-dev/minimax-m3", "kimchi-dev/nemotron-3-ultra-fp4"]),
+	getModelRoles: vi.fn().mockReturnValue({
+		orchestrator: "kimchi-dev/kimi-k2.7",
+		planner: "kimchi-dev/kimi-k2.7",
+		builder: ["kimchi-dev/minimax-m3"],
+		reviewer: ["kimchi-dev/kimi-k2.7"],
+		explorer: "kimchi-dev/nemotron-3-ultra-fp4",
+		researcher: "kimchi-dev/minimax-m3",
+		judge: ["kimchi-dev/kimi-k2.7"],
+	}),
+	normalizeRoleModels: vi.fn((v: string | string[]) => (Array.isArray(v) ? v : [v])),
+	splitModelRef: vi.fn((ref: string) => {
+		const [provider, ...rest] = ref.split("/")
+		return rest.length > 0 ? { provider, modelId: rest.join("/") } : undefined
+	}),
 }))
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent"
