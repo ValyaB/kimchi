@@ -117,25 +117,18 @@ function agentTypeToRoleKey(subagentType: string): keyof typeof DEFAULT_MODEL_RO
 
 /**
  * When multi-model is enabled and the caller did not specify a model,
- * resolve the default model from the role config based on the agent type.
- * This ensures e.g. Builder calls use the configured builder model,
- * not the orchestrator's own model.
+ * resolve the default model ref string from the role config based on
+ * the agent type. Returns the first model ref (e.g. "kimchi-dev/minimax-m3")
+ * or undefined if no role mapping exists.
  */
-function resolveRoleDefaultModel(subagentType: string, registry: ModelRegistry): { id: string; provider?: string } | undefined {
+function resolveRoleModelRef(subagentType: string): string | undefined {
 	const roleKey = agentTypeToRoleKey(subagentType)
 	if (!roleKey) return undefined
 	const roles = getModelRoles()
 	const assignment = roles[roleKey]
 	if (!assignment) return undefined
 	const modelRefs = normalizeRoleModels(assignment)
-	if (modelRefs.length === 0) return undefined
-	const firstRef = modelRefs[0]
-	const parsed = splitModelRef(firstRef)
-	if (!parsed) return undefined
-	const model = registry.find(parsed.provider, parsed.modelId) as { id: string } | undefined
-	if (model) return { id: model.id, provider: parsed.provider }
-	// Model not in registry — return the ref as-is so the caller can try
-	return { id: parsed.modelId, provider: parsed.provider }
+	return modelRefs[0]
 }
 
 import { DEFAULT_MODEL_ROLES } from "../orchestration/model-roles.js"
@@ -1269,9 +1262,12 @@ ${AGENT_TOOL_GUIDELINES}`,
 				// type. This ensures Builder calls use the configured builder model,
 				// not the orchestrator's own model.
 				if (getMultiModelEnabled(ctx.sessionManager) && !resolvedConfig.modelFromParams) {
-					const roleModel = resolveRoleDefaultModel(subagentType, ctx.modelRegistry as ModelRegistry)
-					if (roleModel) {
-						model = roleModel as typeof ctx.model
+					const roleModelRef = resolveRoleModelRef(subagentType)
+					if (roleModelRef) {
+						const resolved = resolveModel(roleModelRef, ctx.modelRegistry as ModelRegistry)
+						if (typeof resolved !== "string") {
+							model = resolved as typeof ctx.model
+						}
 					}
 				}
 				// Multi-model guard: when multi-model mode is active and the caller supplied

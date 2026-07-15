@@ -494,3 +494,125 @@ describe("Agent tool multi-mode model guard", () => {
 		expect(text).not.toContain("not allowed in multi-model mode")
 	})
 })
+
+describe("Agent tool token budget clamping", () => {
+	beforeEach(() => {
+		vi.useRealTimers()
+		vi.clearAllMocks()
+		vi.mocked(getMultiModelEnabled).mockReturnValue(false)
+	})
+
+	it("clamps tiny token_budget up to minimum when multi-model is active", async () => {
+		vi.mocked(getMultiModelEnabled).mockReturnValue(true)
+		const pi = makeMockPi()
+		agentsExtension(pi)
+
+		const managerInstance = (MockedAgentManager as ReturnType<typeof vi.fn>).mock.results.at(-1)?.value
+		expect(managerInstance).toBeDefined()
+
+		const registry = makeMockModelRegistry([
+			{ id: "minimax-m3", name: "MiniMax M3", provider: "kimchi-dev", input: ["text"] },
+			{ id: "kimi-k2.7", name: "Kimi K2.7", provider: "kimchi-dev", input: ["text"] },
+		])
+		const ctx = makeMockCtx(registry, { id: "kimi-k2.7", provider: "kimchi-dev" })
+		const tool = getRegisteredAgentTool(pi)
+
+		await tool.execute(
+			"call-clamp-1",
+			{ prompt: "do work", description: "test", subagent_type: "Builder", run_in_background: true, token_budget: 2000 },
+			undefined,
+			undefined,
+			ctx,
+		)
+
+		expect(managerInstance.spawn).toHaveBeenCalledTimes(1)
+		const spawnCall = managerInstance.spawn.mock.calls[0]
+		const options = spawnCall[4]
+		// The clamped budget should be at least 80000 (AGENT_WORKER_BUDGETS.default.tokenBudget)
+		expect(options.tokenBudget).toBeGreaterThanOrEqual(80000)
+	})
+
+	it("does not clamp when multi-model is disabled", async () => {
+		vi.mocked(getMultiModelEnabled).mockReturnValue(false)
+		const pi = makeMockPi()
+		agentsExtension(pi)
+
+		const managerInstance = (MockedAgentManager as ReturnType<typeof vi.fn>).mock.results.at(-1)?.value
+		const registry = makeMockModelRegistry([
+			{ id: "kimi-k2.7", name: "Kimi K2.7", provider: "kimchi-dev", input: ["text"] },
+		])
+		const ctx = makeMockCtx(registry, { id: "kimi-k2.7", provider: "kimchi-dev" })
+		const tool = getRegisteredAgentTool(pi)
+
+		await tool.execute(
+			"call-clamp-2",
+			{ prompt: "do work", description: "test", subagent_type: "Builder", run_in_background: true, token_budget: 2000 },
+			undefined,
+			undefined,
+			ctx,
+		)
+
+		const spawnCall = managerInstance.spawn.mock.calls[0]
+		const options = spawnCall[4]
+		// No clamping when multi-model is off
+		expect(options.tokenBudget).toBe(2000)
+	})
+
+	it("does not clamp when budget is already above minimum", async () => {
+		vi.mocked(getMultiModelEnabled).mockReturnValue(true)
+		const pi = makeMockPi()
+		agentsExtension(pi)
+
+		const managerInstance = (MockedAgentManager as ReturnType<typeof vi.fn>).mock.results.at(-1)?.value
+		const registry = makeMockModelRegistry([
+			{ id: "minimax-m3", name: "MiniMax M3", provider: "kimchi-dev", input: ["text"] },
+		])
+		const ctx = makeMockCtx(registry, { id: "kimi-k2.7", provider: "kimchi-dev" })
+		const tool = getRegisteredAgentTool(pi)
+
+		await tool.execute(
+			"call-clamp-3",
+			{ prompt: "do work", description: "test", subagent_type: "Builder", run_in_background: true, token_budget: 100000 },
+			undefined,
+			undefined,
+			ctx,
+		)
+
+		const spawnCall = managerInstance.spawn.mock.calls[0]
+		const options = spawnCall[4]
+		expect(options.tokenBudget).toBe(100000)
+	})
+})
+
+describe("Agent tool default max_turns", () => {
+	beforeEach(() => {
+		vi.useRealTimers()
+		vi.clearAllMocks()
+		vi.mocked(getMultiModelEnabled).mockReturnValue(false)
+	})
+
+	it("defaults max_turns to 15 when not specified", async () => {
+		vi.mocked(getMultiModelEnabled).mockReturnValue(false)
+		const pi = makeMockPi()
+		agentsExtension(pi)
+
+		const managerInstance = (MockedAgentManager as ReturnType<typeof vi.fn>).mock.results.at(-1)?.value
+		const registry = makeMockModelRegistry([
+			{ id: "kimi-k2.7", name: "Kimi K2.7", provider: "kimchi-dev", input: ["text"] },
+		])
+		const ctx = makeMockCtx(registry, { id: "kimi-k2.7", provider: "kimchi-dev" })
+		const tool = getRegisteredAgentTool(pi)
+
+		await tool.execute(
+			"call-mt-1",
+			{ prompt: "do work", description: "test", subagent_type: "Builder", run_in_background: true },
+			undefined,
+			undefined,
+			ctx,
+		)
+
+		const spawnCall = managerInstance.spawn.mock.calls[0]
+		const options = spawnCall[4]
+		expect(options.maxTurns).toBe(15)
+	})
+})
