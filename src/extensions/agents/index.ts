@@ -13,6 +13,7 @@
 
 import { existsSync, mkdirSync, readFileSync, unlinkSync } from "node:fs"
 import { join } from "node:path"
+import { AGENT_WORKER_BUDGETS } from "./worker-budget-policy.js"
 import {
 	type ExtensionAPI,
 	type ExtensionCommandContext,
@@ -1292,11 +1293,26 @@ ${AGENT_TOOL_GUIDELINES}`,
 				const explicitTokenBudget =
 					(params as { token_budget?: number; tokenBudget?: number }).token_budget ??
 					(params as { token_budget?: number; tokenBudget?: number }).tokenBudget
+
+				// Enforce minimum token budget when multi-model is active. The
+				// orchestrator often passes tiny budgets (2000-8000) that are too
+				// small for any real implementation work — a single file write can
+				// exceed 2000 output tokens. Clamp to the minimum from the budget
+				// table so Builders have enough room to complete their work.
+				const MIN_TOKEN_BUDGET = AGENT_WORKER_BUDGETS.default.tokenBudget
+				const effectiveTokenBudget = (() => {
+					const raw = resolvedConfig.tokenBudget
+					if (raw == null) return undefined
+					if (getMultiModelEnabled(ctx.sessionManager) && raw < MIN_TOKEN_BUDGET) {
+						return MIN_TOKEN_BUDGET
+					}
+					return raw
+				})()
 				const activeBudgetRetryBlock = budgetRetryBlock
 				if (
 					activeBudgetRetryBlock &&
 					shouldBlockBudgetRetry(activeBudgetRetryBlock, {
-						tokenBudget: resolvedConfig.tokenBudget,
+						tokenBudget: effectiveTokenBudget ?? resolvedConfig.tokenBudget,
 						subagentType,
 						description: params.description as string,
 						prompt: params.prompt as string,
@@ -1354,7 +1370,7 @@ ${AGENT_TOOL_GUIDELINES}`,
 						: undefined
 				const agentTags: string[] = []
 				if (thinking) agentTags.push(`thinking: ${thinking}`)
-				if (resolvedConfig.tokenBudget != null) agentTags.push(`budget: ${formatTokens(resolvedConfig.tokenBudget)}`)
+				if (resolvedConfig.tokenBudget != null) agentTags.push(`budget: ${formatTokens(effectiveTokenBudget ?? resolvedConfig.tokenBudget)}`)
 				if (isolated) agentTags.push("isolated")
 				const effectiveMaxTurns = normalizeMaxTurns(resolvedConfig.maxTurns ?? getDefaultMaxTurns())
 				const detailBase = {
@@ -1402,7 +1418,7 @@ ${AGENT_TOOL_GUIDELINES}`,
 							visibility,
 							model: model as Parameters<typeof manager.spawn>[4]["model"],
 							maxTurns: effectiveMaxTurns,
-							tokenBudget: resolvedConfig.tokenBudget,
+							tokenBudget: effectiveTokenBudget ?? resolvedConfig.tokenBudget,
 							taskRef,
 							maxDuration: resolvedConfig.maxDuration,
 							isolated,
@@ -1548,7 +1564,7 @@ ${AGENT_TOOL_GUIDELINES}`,
 						visibility,
 						model: model as Parameters<typeof manager.spawn>[4]["model"],
 						maxTurns: effectiveMaxTurns,
-						tokenBudget: resolvedConfig.tokenBudget,
+						tokenBudget: effectiveTokenBudget ?? resolvedConfig.tokenBudget,
 						taskRef,
 						maxDuration: resolvedConfig.maxDuration,
 						isolated,
