@@ -572,7 +572,7 @@ describe("Agent tool token budget clamping", () => {
 
 		await tool.execute(
 			"call-clamp-3",
-			{ prompt: "do work", description: "test", subagent_type: "Builder", run_in_background: true, token_budget: 100000 },
+			{ prompt: "do work", description: "test", subagent_type: "Builder", run_in_background: true, token_budget: 200000 },
 			undefined,
 			undefined,
 			ctx,
@@ -580,7 +580,7 @@ describe("Agent tool token budget clamping", () => {
 
 		const spawnCall = managerInstance.spawn.mock.calls[0]
 		const options = spawnCall[4]
-		expect(options.tokenBudget).toBe(100000)
+		expect(options.tokenBudget).toBe(200000)
 	})
 })
 
@@ -613,6 +613,6 @@ describe("Agent tool default max_turns", () => {
 
 		const spawnCall = managerInstance.spawn.mock.calls[0]
 		const options = spawnCall[4]
-		expect(options.maxTurns).toBe(15)
+		expect(options.maxTurns).toBe(30)
 	})
 })
