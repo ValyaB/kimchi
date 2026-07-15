@@ -14,21 +14,21 @@
 import { existsSync, mkdirSync, readFileSync, unlinkSync } from "node:fs"
 import { join } from "node:path"
 import {
-	defineTool,
 	type ExtensionAPI,
 	type ExtensionCommandContext,
 	type ExtensionContext,
 	type ExtensionUIContext,
+	defineTool,
 	getAgentDir,
 } from "@earendil-works/pi-coding-agent"
-import { isKeyRelease, Key, matchesKey, Text } from "@earendil-works/pi-tui"
+import { Key, Text, isKeyRelease, matchesKey } from "@earendil-works/pi-tui"
 import { Type } from "typebox"
 import { isToolExpanded, registerToolCall } from "../../expand-state.js"
 import { filterThinkingForDisplay } from "../hide-thinking.js"
 import { sessionHasImages } from "../model-guard.js"
 import { getMultiModelEnabled } from "../multi-model.js"
 import { KIMCHI_DEV_PROVIDER, MODEL_CAPABILITIES } from "../orchestration/model-registry/index.js"
-import { getAllowedMultiModelRefs } from "../orchestration/model-roles.js"
+import { getAllowedMultiModelRefs, getModelRoles, normalizeRoleModels, splitModelRef } from "../orchestration/model-roles.js"
 import { isRawInputCaptureActive } from "../shared-input.js"
 import { isStaleCtxError } from "../stale-ctx.js"
 import { trackSubagentSpawned } from "../telemetry/index.js"
@@ -51,7 +51,7 @@ import {
 import { GroupJoinManager } from "./manager/group-join.js"
 import { createOutputFilePath, streamToOutputFile, writeInitialEntry } from "./manager/output-file.js"
 import { prepareAgentSessionFile } from "./manager/session-file.js"
-import { addUsage, getLifetimeTotal, getSessionContextPercent, type LifetimeUsage } from "./manager/usage.js"
+import { type LifetimeUsage, addUsage, getLifetimeTotal, getSessionContextPercent } from "./manager/usage.js"
 import { NudgeScheduler } from "./nudge-scheduler.js"
 import {
 	BUILTIN_TOOL_NAMES,
@@ -79,23 +79,64 @@ import {
 import { resolveAgentInvocationConfig, resolveJoinMode } from "./resolution/invocation-config.js"
 import { type ModelRegistry, resolveModel } from "./resolution/model-resolver.js"
 import { registerResumeSubagentTool } from "./resume-tool.js"
-import { applyAndEmitLoaded, type SubagentsSettings, saveAndEmitChanged } from "./settings.js"
+import { type SubagentsSettings, applyAndEmitLoaded, saveAndEmitChanged } from "./settings.js"
 import {
 	type AgentActivity,
 	type AgentDetails,
 	AgentWidget,
+	SPINNER,
+	type Theme,
+	type UICtx,
 	describeActivity,
 	formatDuration,
 	formatMs,
 	formatTokens,
 	formatTurns,
 	getDisplayName,
-	SPINNER,
-	type Theme,
-	type UICtx,
 } from "./ui/agent-widget.js"
 
 // ---- Shared helpers ----
+
+/**
+ * Maps an agent persona type to its model-roles key.
+ * Returns undefined for types that don't have a configured role.
+ */
+function agentTypeToRoleKey(subagentType: string): keyof typeof DEFAULT_MODEL_ROLES | null {
+	const map: Record<string, keyof typeof DEFAULT_MODEL_ROLES> = {
+		Builder: "builder",
+		Reviewer: "reviewer",
+		Explore: "explorer",
+		Plan: "planner",
+		Researcher: "researcher",
+		Fixer: "builder", // Fixer uses the builder model pool
+	}
+	return map[subagentType] ?? null
+}
+
+/**
+ * When multi-model is enabled and the caller did not specify a model,
+ * resolve the default model from the role config based on the agent type.
+ * This ensures e.g. Builder calls use the configured builder model,
+ * not the orchestrator's own model.
+ */
+function resolveRoleDefaultModel(subagentType: string, registry: ModelRegistry): { id: string; provider?: string } | undefined {
+	const roleKey = agentTypeToRoleKey(subagentType)
+	if (!roleKey) return undefined
+	const roles = getModelRoles()
+	const assignment = roles[roleKey]
+	if (!assignment) return undefined
+	const modelRefs = normalizeRoleModels(assignment)
+	if (modelRefs.length === 0) return undefined
+	const firstRef = modelRefs[0]
+	const parsed = splitModelRef(firstRef)
+	if (!parsed) return undefined
+	const model = registry.find(parsed.provider, parsed.modelId) as { id: string } | undefined
+	if (model) return { id: model.id, provider: parsed.provider }
+	// Model not in registry — return the ref as-is so the caller can try
+	return { id: parsed.modelId, provider: parsed.provider }
+}
+
+import { DEFAULT_MODEL_ROLES } from "../orchestration/model-roles.js"
 
 // Give aborted sub-agents a bounded chance to reach runner finally blocks.
 // If they do not settle, manager.dispose() still runs hard-fallback cleanup.
@@ -286,6 +327,21 @@ function getAbortLabel(reason?: AgentAbortReason): string {
 			return "Aborted (duration limit exceeded)"
 		default:
 			return "Aborted"
+	}
+}
+
+function getAbortNote(reason?: AgentAbortReason): string {
+	switch (reason) {
+		case "max_turns":
+			return " (aborted - max turns exceeded, output may be incomplete)"
+		case "token_budget":
+			return " (aborted - token budget exceeded, output may be incomplete)"
+		case "inactivity":
+			return " (aborted - agent became unresponsive, output may be incomplete)"
+		case "max_duration":
+			return " (aborted - wall-clock duration limit exceeded, output may be incomplete)"
+		default:
+			return " (aborted, output may be incomplete)"
 	}
 }
 
@@ -1204,6 +1260,18 @@ ${AGENT_TOOL_GUIDELINES}`,
 					}
 				}
 
+				const sessionId = ctx.sessionManager.getSessionId()
+
+				// When multi-model is enabled and the caller did NOT specify a model,
+				// resolve the default model from the role config based on the agent
+				// type. This ensures Builder calls use the configured builder model,
+				// not the orchestrator's own model.
+				if (getMultiModelEnabled(ctx.sessionManager) && !resolvedConfig.modelFromParams) {
+					const roleModel = resolveRoleDefaultModel(subagentType, ctx.modelRegistry as ModelRegistry)
+					if (roleModel) {
+						model = roleModel as typeof ctx.model
+					}
+				}
 				// Multi-model guard: when multi-model mode is active and the caller supplied
 				// an explicit model, the resolved model must belong to the configured
 				// multi-model role pool. This runs before budget-retry and task_ref checks
