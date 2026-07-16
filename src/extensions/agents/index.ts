@@ -372,16 +372,16 @@ function getStatusNote(status: string, abortReason?: AgentAbortReason): string {
 
 function getStatusInstruction(status: string, abortReason?: AgentAbortReason): string {
 	if (status === "aborted" && abortReason === "token_budget") {
-		return "\nThe agent ran out of its token budget. Inspect the worker report before acting. Use resume_subagent with a bounded steering prompt when remaining_steps are a direct continuation; spawn a narrower replacement Agent when remaining_steps have a clean task boundary; use resume_subagent with purpose finalize_report if the report is missing; or implement the remaining work directly if it's small enough. Do not blindly retry the same prompt."
+		return "\nThe agent ran out of its token budget. Inspect agent_outcome.report to see what was completed. If remaining_steps are a direct continuation, call resume_subagent with a fresh max_turns/max_duration/token_budget and a bounded steering prompt. If remaining_steps have a clean task boundary, spawn a new Agent with a narrower scope. If the report is missing, call resume_subagent with purpose finalize_report."
 	}
 	if (status === "aborted" && abortReason === "inactivity") {
-		return "\nThe agent stopped producing output and was terminated. Inspect the worker report before acting; this may indicate a stall. Resume with a steering prompt that continues the same thread while avoiding the stalled operation, spawn a narrower replacement Agent if there's a clean task boundary, or implement the remaining work directly if you understand the problem well enough."
+		return "\nThe agent stopped producing output and was terminated. This may indicate a stall. Inspect agent_outcome.report. If the remaining work is a direct continuation, call resume_subagent with a steering prompt that avoids the stalled operation. If there is a clean task boundary, spawn a new Agent with a narrower scope."
 	}
 	if (status === "aborted" && abortReason === "max_duration") {
-		return "\nThe agent exceeded its maximum allowed wall-clock duration and was terminated. Inspect the worker report before acting; this may indicate a hang or blocked command. Resume with a bounded steering prompt that avoids the stalled operation, spawn a narrower replacement Agent if there's a clean task boundary, or implement the remaining work directly if you understand the problem well enough."
+		return "\nThe agent exceeded its wall-clock duration. This may indicate a hang or slow operation. Inspect agent_outcome.report. If the remaining work is a direct continuation, call resume_subagent with a fresh max_duration and a steering prompt that avoids the stalled operation. If there is a clean task boundary, spawn a new Agent with a narrower scope. Do not spawn a new Agent for the same task \u2014 resume_subagent preserves the agent context and progress."
 	}
 	if (status === "aborted" && abortReason === "max_turns") {
-		return "\nThe agent exhausted its turn budget. Do not mark delegated work complete from an aborted result. Inspect the worker report first: use resume_subagent with a bounded steering prompt when remaining_steps are a direct continuation; spawn a narrower replacement Agent when remaining_steps have a clean task boundary; use resume_subagent with purpose finalize_report if the report is missing; or implement the remaining work directly if it's small enough. Do not blindly retry the same prompt."
+		return "\nThe agent exhausted its turn budget. Do not mark this work complete. Inspect agent_outcome.report. If remaining_steps are a direct continuation, call resume_subagent with a fresh max_turns and a bounded steering prompt. If there is a clean task boundary, spawn a new Agent with a narrower scope. If the report is missing, call resume_subagent with purpose finalize_report."
 	}
 	return ""
 }
