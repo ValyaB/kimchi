@@ -53,10 +53,13 @@ import { getProcessOrchestratorRef, setProcessOrchestratorRef } from "../kimchi-
 import { getMultiModelEnabled, setAndPersistMultiModelEnabled } from "../multi-model.js"
 import {
 	ContinuationNudge,
+	DELEGATION_NUDGE_CUSTOM_TYPE,
+	DelegationNudge,
 	EMPTY_TURN_NUDGE_TEXT,
 	EmptyTurnNudge,
 	NUDGE_CUSTOM_TYPE,
 	type OrchestratorMessages,
+	stripDelegationNudges,
 	stripStaleNudges,
 	stripUiOnlyMessages,
 } from "../orchestration/continuation-nudge.js"
@@ -310,7 +313,7 @@ export default function (skillPaths: string[]) {
 				// Ferment still controls the toolset when active via its own profiles.
 			})
 
-		// Tool restriction re-application removed — orchestrator keeps all tools.
+			// Tool restriction re-application removed — orchestrator keeps all tools.
 
 			pi.on("model_select", async (_event, ctx) => {
 				notifyIfDeprecated(ctx)
@@ -328,23 +331,26 @@ export default function (skillPaths: string[]) {
 			// circuits the input-handler chain.
 			const continuationNudge = new ContinuationNudge()
 			const emptyTurnNudge = new EmptyTurnNudge()
+			const delegationNudge = new DelegationNudge()
 			pi.on("agent_start", async () => {
 				continuationNudge.resetForNewAgentRun()
 			})
 			pi.on("input", async (event) => {
 				if (event.source === "extension") {
-					// Agent result arriving. Clear the delegation-pending flag so the
-					// continuation nudge can fire normally once the model has processed
-					// the output (at the next turn_end, after any tool calls it makes).
+					// Agent result arriving. Clear the delegation-pending flags so the
+					// nudges can fire normally once the model has processed the output.
 					continuationNudge.clearDelegationPending()
+					delegationNudge.clearDelegationPending()
 					return
 				}
 				continuationNudge.resetForNewUserInput()
 				emptyTurnNudge.resetForNewUserInput()
+				delegationNudge.resetForNewUserInput()
 			})
 
 			pi.on("tool_execution_start", async () => {
 				continuationNudge.recordToolCall()
+				delegationNudge.recordToolCall()
 			})
 
 			pi.on("message_update", (event) => {
@@ -374,6 +380,7 @@ export default function (skillPaths: string[]) {
 				for (const c of assistantMsg.content) {
 					if (c.type === "toolCall" && isDelegationToolCallName((c as { name?: string }).name)) {
 						continuationNudge.markDelegationCall()
+						delegationNudge.markDelegationCall()
 					}
 				}
 
@@ -416,10 +423,31 @@ export default function (skillPaths: string[]) {
 				)
 			})
 
-			pi.on("context", async (event) => {
+			pi.on("context", async (event, ctx) => {
 				let messages = stripStaleNudges(event.messages)
 				messages = stripEmptyToolCalls(messages)
 				messages = stripUiOnlyMessages(messages)
+
+				// Context-budget-aware delegation nudge. Injected as an ephemeral
+				// custom message that is stripped on every context event and
+				// re-evaluated. This works in headless multi-turn sessions where
+				// turn_end fires but a single user input drives hundreds of turns.
+				messages = stripDelegationNudges(messages)
+
+				const contextUsage = ctx.getContextUsage()
+				if (contextUsage) {
+					const percent = contextUsage.percent
+					if (delegationNudge.shouldNudge(percent)) {
+						const nudgeText = delegationNudge.buildNudgeText(percent, contextUsage.tokens, contextUsage.contextWindow)
+						const nudgeMessage = {
+							role: "custom" as const,
+							customType: DELEGATION_NUDGE_CUSTOM_TYPE,
+							content: nudgeText,
+						}
+						messages = [...messages, nudgeMessage as OrchestratorMessages[number]]
+					}
+				}
+
 				if (messages !== event.messages) return { messages }
 			})
 		}

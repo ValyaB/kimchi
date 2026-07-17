@@ -572,7 +572,13 @@ describe("Agent tool token budget clamping", () => {
 
 		await tool.execute(
 			"call-clamp-3",
-			{ prompt: "do work", description: "test", subagent_type: "Builder", run_in_background: true, token_budget: 200000 },
+			{
+				prompt: "do work",
+				description: "test",
+				subagent_type: "Builder",
+				run_in_background: true,
+				token_budget: 200000,
+			},
 			undefined,
 			undefined,
 			ctx,

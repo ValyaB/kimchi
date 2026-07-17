@@ -13,23 +13,22 @@
 
 import { existsSync, mkdirSync, readFileSync, unlinkSync } from "node:fs"
 import { join } from "node:path"
-import { AGENT_WORKER_BUDGETS } from "./worker-budget-policy.js"
 import {
+	defineTool,
 	type ExtensionAPI,
 	type ExtensionCommandContext,
 	type ExtensionContext,
 	type ExtensionUIContext,
-	defineTool,
 	getAgentDir,
 } from "@earendil-works/pi-coding-agent"
-import { Key, Text, isKeyRelease, matchesKey } from "@earendil-works/pi-tui"
+import { isKeyRelease, Key, matchesKey, Text } from "@earendil-works/pi-tui"
 import { Type } from "typebox"
 import { isToolExpanded, registerToolCall } from "../../expand-state.js"
 import { filterThinkingForDisplay } from "../hide-thinking.js"
 import { sessionHasImages } from "../model-guard.js"
 import { getMultiModelEnabled } from "../multi-model.js"
 import { KIMCHI_DEV_PROVIDER, MODEL_CAPABILITIES } from "../orchestration/model-registry/index.js"
-import { getAllowedMultiModelRefs, getModelRoles, normalizeRoleModels, splitModelRef } from "../orchestration/model-roles.js"
+import { getAllowedMultiModelRefs, getModelRoles, normalizeRoleModels } from "../orchestration/model-roles.js"
 import { isRawInputCaptureActive } from "../shared-input.js"
 import { isStaleCtxError } from "../stale-ctx.js"
 import { trackSubagentSpawned } from "../telemetry/index.js"
@@ -52,7 +51,7 @@ import {
 import { GroupJoinManager } from "./manager/group-join.js"
 import { createOutputFilePath, streamToOutputFile, writeInitialEntry } from "./manager/output-file.js"
 import { prepareAgentSessionFile } from "./manager/session-file.js"
-import { type LifetimeUsage, addUsage, getLifetimeTotal, getSessionContextPercent } from "./manager/usage.js"
+import { addUsage, getLifetimeTotal, getSessionContextPercent, type LifetimeUsage } from "./manager/usage.js"
 import { NudgeScheduler } from "./nudge-scheduler.js"
 import {
 	BUILTIN_TOOL_NAMES,
@@ -80,21 +79,22 @@ import {
 import { resolveAgentInvocationConfig, resolveJoinMode } from "./resolution/invocation-config.js"
 import { type ModelRegistry, resolveModel } from "./resolution/model-resolver.js"
 import { registerResumeSubagentTool } from "./resume-tool.js"
-import { type SubagentsSettings, applyAndEmitLoaded, saveAndEmitChanged } from "./settings.js"
+import { applyAndEmitLoaded, type SubagentsSettings, saveAndEmitChanged } from "./settings.js"
 import {
 	type AgentActivity,
 	type AgentDetails,
 	AgentWidget,
-	SPINNER,
-	type Theme,
-	type UICtx,
 	describeActivity,
 	formatDuration,
 	formatMs,
 	formatTokens,
 	formatTurns,
 	getDisplayName,
+	SPINNER,
+	type Theme,
+	type UICtx,
 } from "./ui/agent-widget.js"
+import { AGENT_WORKER_BUDGETS } from "./worker-budget-policy.js"
 
 // ---- Shared helpers ----
 
@@ -131,7 +131,7 @@ function resolveRoleModelRef(subagentType: string): string | undefined {
 	return modelRefs[0]
 }
 
-import { DEFAULT_MODEL_ROLES } from "../orchestration/model-roles.js"
+import type { DEFAULT_MODEL_ROLES } from "../orchestration/model-roles.js"
 
 // Give aborted sub-agents a bounded chance to reach runner finally blocks.
 // If they do not settle, manager.dispose() still runs hard-fallback cleanup.
@@ -325,7 +325,7 @@ function getAbortLabel(reason?: AgentAbortReason): string {
 	}
 }
 
-function getAbortNote(reason?: AgentAbortReason): string {
+function _getAbortNote(reason?: AgentAbortReason): string {
 	switch (reason) {
 		case "max_turns":
 			return " (aborted - max turns exceeded, output may be incomplete)"
@@ -1255,7 +1255,7 @@ ${AGENT_TOOL_GUIDELINES}`,
 					}
 				}
 
-				const sessionId = ctx.sessionManager.getSessionId()
+				const _sessionId = ctx.sessionManager.getSessionId()
 
 				// When multi-model is enabled and the caller did NOT specify a model,
 				// resolve the default model from the role config based on the agent
@@ -1367,7 +1367,8 @@ ${AGENT_TOOL_GUIDELINES}`,
 						: undefined
 				const agentTags: string[] = []
 				if (thinking) agentTags.push(`thinking: ${thinking}`)
-				if (resolvedConfig.tokenBudget != null) agentTags.push(`budget: ${formatTokens(effectiveTokenBudget ?? resolvedConfig.tokenBudget)}`)
+				if (resolvedConfig.tokenBudget != null)
+					agentTags.push(`budget: ${formatTokens(effectiveTokenBudget ?? resolvedConfig.tokenBudget)}`)
 				if (isolated) agentTags.push("isolated")
 				const effectiveMaxTurns = normalizeMaxTurns(resolvedConfig.maxTurns ?? getDefaultMaxTurns())
 				const detailBase = {
